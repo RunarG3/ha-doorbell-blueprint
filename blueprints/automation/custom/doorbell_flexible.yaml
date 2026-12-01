@@ -1,0 +1,163 @@
+blueprint:
+  name: Flexible Doorbell Automation
+  description: >
+    When a doorbell rings: optionally run a script, take a snapshot,
+    send notifications (with image), and/or run other actions.
+    Notifications can be limited to when no one is home.
+  domain: automation
+  input:
+    doorbell_sensor:
+      name: Doorbell sensor
+      description: Binary sensor that turns on when the doorbell rings
+      selector:
+        entity:
+          domain: binary_sensor
+
+    script_to_run:
+      name: Script to run (optional)
+      description: Script that always runs when the doorbell rings (e.g. ring the indoor phone)
+      default: []
+      selector:
+        entity:
+          domain: script
+          multiple: false
+
+    only_when_away:
+      name: Only notify / snapshot when away
+      description: If enabled, notifications and snapshot only happen when zone.home is below 1
+      default: true
+      selector:
+        boolean: {}
+
+    home_zone:
+      name: Home zone
+      description: Zone used for presence check (default zone.home)
+      default: zone.home
+      selector:
+        entity:
+          domain: zone
+
+    snapshot_entity:
+      name: Snapshot entity (optional)
+      description: Camera or Image entity to take a snapshot from
+      default: []
+      selector:
+        entity:
+          domain:
+            - camera
+            - image
+
+    snapshot_delay:
+      name: Snapshot delay (seconds)
+      description: Wait before taking the snapshot
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 30
+          unit_of_measurement: seconds
+          mode: slider
+
+    snapshot_filename:
+      name: Snapshot filename
+      description: Full path where the snapshot is saved
+      default: /config/www/doorbell_event.jpg
+      selector:
+        text: {}
+
+    notification_title:
+      name: Notification title
+      default: Dørklokke
+      selector:
+        text: {}
+
+    notification_message:
+      name: Notification message
+      default: Noen ringer på
+      selector:
+        text: {}
+
+    notify_services:
+      name: Notify services
+      description: >
+        List of notify services (e.g. notify.mobile_app_runar_honor,
+        notify.mobile_app_tone_samsung). Leave empty to skip notifications.
+      default: []
+      selector:
+        object: {}
+
+    extra_actions:
+      name: Extra actions (optional)
+      description: Any additional actions to run after the script (always)
+      default: []
+      selector:
+        action: {}
+
+mode: single
+
+triggers:
+  - trigger: state
+    entity_id: !input doorbell_sensor
+    to: "on"
+
+variables:
+  doorbell_sensor: !input doorbell_sensor
+  script_to_run: !input script_to_run
+  only_when_away: !input only_when_away
+  home_zone: !input home_zone
+  snapshot_entity: !input snapshot_entity
+  snapshot_delay: !input snapshot_delay
+  snapshot_filename: !input snapshot_filename
+  notification_title: !input notification_title
+  notification_message: !input notification_message
+  notify_services: !input notify_services
+  snapshot_url: >-
+    {{ snapshot_filename | replace('/config/www', '/local') }}
+
+actions:
+  # Always run the script if one is selected
+  - if:
+      - condition: template
+        value_template: "{{ script_to_run is not none and script_to_run != '' }}"
+    then:
+      - action: !input script_to_run
+
+  # Extra actions (always)
+  - choose:
+    default: !input extra_actions
+
+  # Conditional snapshot + notifications
+  - if:
+      - condition: or
+        conditions:
+          - condition: template
+            value_template: "{{ not only_when_away }}"
+          - condition: numeric_state
+            entity_id: !input home_zone
+            below: 1
+    then:
+      # Delay + snapshot if an entity is selected
+      - if:
+          - condition: template
+            value_template: "{{ snapshot_entity is not none and snapshot_entity != '' }}"
+        then:
+          - delay:
+              seconds: "{{ snapshot_delay | int }}"
+          - action: "{{ 'image.snapshot' if snapshot_entity.startswith('image.') else 'camera.snapshot' }}"
+            target:
+              entity_id: !input snapshot_entity
+            data:
+              filename: "{{ snapshot_filename }}"
+
+      # Send notifications
+      - repeat:
+          for_each: "{{ notify_services }}"
+          sequence:
+            - action: "{{ repeat.item }}"
+              data:
+                title: "{{ notification_title }}"
+                message: "{{ notification_message }}"
+                data:
+                  ttl: 0
+                  priority: high
+                  image: "{{ snapshot_url if snapshot_entity else none }}"
