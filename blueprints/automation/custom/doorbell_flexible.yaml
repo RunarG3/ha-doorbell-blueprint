@@ -77,14 +77,14 @@ blueprint:
       selector:
         text: {}
 
-    notify_services:
-      name: Notify services
-      description: >
-        List of notify services (e.g. notify.mobile_app_runar_honor,
-        notify.mobile_app_tone_samsung). Leave empty to skip notifications.
+    notify_devices:
+      name: Phones to notify
+      description: Select one or more phones (Home Assistant Companion App) that should receive the notification
       default: []
       selector:
-        object: {}
+        device:
+          integration: mobile_app
+          multiple: true
 
     extra_actions:
       name: Extra actions (optional)
@@ -110,7 +110,7 @@ variables:
   snapshot_filename: !input snapshot_filename
   notification_title: !input notification_title
   notification_message: !input notification_message
-  notify_services: !input notify_services
+  notify_devices: !input notify_devices
   snapshot_url: >-
     {{ snapshot_filename | replace('/config/www', '/local') }}
 
@@ -149,11 +149,13 @@ actions:
             data:
               filename: "{{ snapshot_filename }}"
 
-      # Send notifications
+      # Send notifications to selected phones
       - repeat:
-          for_each: "{{ notify_services }}"
+          for_each: "{{ notify_devices }}"
           sequence:
-            - action: "{{ repeat.item }}"
+            - action: notify
+              target:
+                device_id: "{{ repeat.item }}"
               data:
                 title: "{{ notification_title }}"
                 message: "{{ notification_message }}"
