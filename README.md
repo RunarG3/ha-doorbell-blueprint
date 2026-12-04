@@ -9,7 +9,9 @@ Home Assistant automation blueprint. When the doorbell rings:
 
 Phone pictures and high-priority alerts use `notify.mobile_app_...`. The plain `notify.send_message` action cannot carry a picture, so picking any other notify entity only sends text.
 
-Live TV uses `samstream.play_stream` (needs a camera). It can turn the TV on, shows the camera in a corner or full screen, then returns to what was playing. A still image uses `samstream.show_notification`. The TV downloads that file itself, so it needs an `http://` address it can reach.
+Live TV uses `samstream.play_stream` (needs a camera). It can turn the TV on, shows the camera in a corner or full screen, then returns to what was playing.
+
+A still image uses `samstream.show_notification`. That is Samsung's own popup, drawn over whatever is playing. Nothing pauses and nothing closes. The TV downloads the picture from an `http://` or `https://` address.
 
 ## Import
 
@@ -33,10 +35,19 @@ The test sends the phone notification and updates the TV. It does not run the sc
 
 Leave the test button disabled until you want it. The placeholder entity does not ring anything.
 
-## TV notes
+## Still image
 
-- Live camera needs a `camera` entity. An `image` entity can only be a still.
-- Still image: set **Address the TV uses to reach Home Assistant** (for example `http://192.168.1.10:8123`). The snapshot must live under `/config/www` so it is available at `/local/...`.
-- A still image only shows when the TV is on, and the Samstream app must have been opened once since the TV last restarted. If **Only if the TV is already on** is off, the blueprint tries to turn the TV on first and waits 8 seconds.
-- If the TV cannot download the picture, Samstream still shows the notification with a doorbell icon.
-- If nothing happens, open the automation trace. A failed TV call is marked and does not stop the phones.
+`samstream.show_notification` is called with:
+
+- `icon: doorbell`
+- `image`: `http://<your HA address>/local/doorbell_event.jpg`
+- `image_size`: thumbnail, small, medium, or large
+- `image_position` and `image_fit`
+- `chime: true` and `duration`
+- `continue_on_error: true`, so a TV that is off does not stop the phones
+
+Thumbnail is Samsung's own small popup. Small, medium, and large draw the snapshot in a box over the program, with the title and message under it. Thumbnail is the one that will not pull a Frame off the Home screen.
+
+The TV must be on, and the Samstream app must have been opened once since the last restart. If the TV cannot download the JPEG or PNG (8 MB max), the popup still appears with the doorbell icon.
+
+Optional **TV notify entity**: used only when the TV is off. `notify.send_message` on that entity sends the native notification when it can, and a short full-screen message when it cannot. That fallback has no picture.
