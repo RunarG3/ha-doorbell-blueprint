@@ -5,6 +5,7 @@ blueprint:
     send notifications (with image), show on Samstream TV (live or snapshot),
     and/or run other actions.
     Notifications and TV can be limited to when no one is home.
+    Optional test button runs notifications + TV immediately.
   domain: automation
   input:
     doorbell_sensor:
@@ -136,6 +137,20 @@ blueprint:
       selector:
         boolean: {}
 
+    test_button:
+      name: Test button (optional)
+      description: >
+        Create an Input Button helper (Settings → Devices & services → Helpers → Create helper → Button)
+        and select it here. Pressing the button runs the notifications and TV cast immediately.
+        It ignores the "only when away" setting and does not run the script.
+        Leave empty if you do not want a test button.
+      default: ""
+      selector:
+        entity:
+          domain:
+            - input_button
+            - button
+
     extra_actions:
       name: Extra actions (optional)
       description: Any additional actions to run after the script (always)
@@ -149,6 +164,10 @@ triggers:
   - trigger: state
     entity_id: !input doorbell_sensor
     to: "on"
+    id: doorbell
+  - trigger: state
+    entity_id: !input test_button
+    id: test
 
 variables:
   doorbell_sensor: !input doorbell_sensor
@@ -166,16 +185,18 @@ variables:
   ha_base_url: !input ha_base_url
   tv_duration: !input tv_duration
   tv_corner: !input tv_corner
+  test_button: !input test_button
+  is_test: "{{ trigger.id == 'test' }}"
   snapshot_url: >-
     {{ snapshot_filename | replace('/config/www', '/local') }}
   full_snapshot_url: >-
     {{ (ha_base_url.rstrip('/') ~ snapshot_url) if ha_base_url else '' }}
 
 actions:
-  # Always run the script if one is selected
+  # Always run the script if one is selected (skipped on test)
   - if:
       - condition: template
-        value_template: "{{ script_to_run is string and script_to_run | length > 0 }}"
+        value_template: "{{ not is_test and script_to_run is string and script_to_run | length > 0 }}"
     then:
       - action: !input script_to_run
 
@@ -184,9 +205,12 @@ actions:
     default: !input extra_actions
 
   # Conditional snapshot + notifications + TV
+  # Test button always runs this block (ignores only_when_away)
   - if:
       - condition: or
         conditions:
+          - condition: template
+            value_template: "{{ is_test }}"
           - condition: template
             value_template: "{{ not only_when_away }}"
           - condition: numeric_state
