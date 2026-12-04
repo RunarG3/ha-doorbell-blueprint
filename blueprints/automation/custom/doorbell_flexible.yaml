@@ -17,16 +17,15 @@ blueprint:
     script_to_run:
       name: Script to run (optional)
       description: Script that always runs when the doorbell rings (e.g. ring the indoor phone)
-      default: []
+      default: ""
       selector:
         entity:
           domain: script
-          multiple: false
 
     only_when_away:
       name: Only notify / snapshot / TV when away
-      description: If enabled, notifications, snapshot and TV only happen when zone.home is below 1
-      default: true
+      description: If enabled, notifications, snapshot and TV only happen when the home zone is empty
+      default: false
       selector:
         boolean: {}
 
@@ -41,7 +40,7 @@ blueprint:
     snapshot_entity:
       name: Snapshot / camera entity (optional)
       description: Camera or Image entity. Used for phone snapshot and for TV (live needs a camera)
-      default: []
+      default: ""
       selector:
         entity:
           domain:
@@ -80,7 +79,7 @@ blueprint:
 
     notify_targets:
       name: Phones to notify
-      description: Select one or more notify entities (your phones will appear as notify.mobile_app_...)
+      description: Select one or more notify entities (notify.mobile_app_...)
       default: []
       selector:
         entity:
@@ -90,7 +89,7 @@ blueprint:
     samstream_tv:
       name: Samstream TV (optional)
       description: Select your Samstream media_player to show the doorbell on the TV
-      default: []
+      default: ""
       selector:
         entity:
           domain: media_player
@@ -176,7 +175,7 @@ actions:
   # Always run the script if one is selected
   - if:
       - condition: template
-        value_template: "{{ script_to_run is not none and script_to_run != '' }}"
+        value_template: "{{ script_to_run is string and script_to_run | length > 0 }}"
     then:
       - action: !input script_to_run
 
@@ -197,39 +196,48 @@ actions:
       # Delay + snapshot if an entity is selected
       - if:
           - condition: template
-            value_template: "{{ snapshot_entity is not none and snapshot_entity != '' }}"
+            value_template: "{{ snapshot_entity is string and snapshot_entity | length > 0 }}"
         then:
           - delay:
               seconds: "{{ snapshot_delay | int }}"
           - action: "{{ 'image.snapshot' if snapshot_entity.startswith('image.') else 'camera.snapshot' }}"
             target:
-              entity_id: !input snapshot_entity
+              entity_id: "{{ snapshot_entity }}"
             data:
               filename: "{{ snapshot_filename }}"
+            continue_on_error: true
 
-      # Send notifications to selected phones
+      # Send notifications to selected phones (modern notify.send_message)
       - repeat:
           for_each: "{{ notify_targets }}"
           sequence:
-            - action: "{{ repeat.item }}"
-              data:
-                title: "{{ notification_title }}"
-                message: "{{ notification_message }}"
-                data:
-                  ttl: 0
-                  priority: high
-                  image: "{{ snapshot_url if snapshot_entity else none }}"
+            - if:
+                - condition: template
+                  value_template: "{{ repeat.item is string and repeat.item | length > 0 }}"
+              then:
+                - action: notify.send_message
+                  target:
+                    entity_id: "{{ repeat.item }}"
+                  data:
+                    title: "{{ notification_title }}"
+                    message: "{{ notification_message }}"
+                    data:
+                      ttl: 0
+                      priority: high
+                      image: "{{ snapshot_url if (snapshot_entity is string and snapshot_entity | length > 0) else none }}"
+                  continue_on_error: true
 
       # Samstream TV
       - if:
           - condition: template
-            value_template: "{{ samstream_tv is not none and samstream_tv != '' and tv_display_mode != 'none' }}"
+            value_template: >-
+              {{ samstream_tv is string and samstream_tv | length > 0 and tv_display_mode != 'none' }}
         then:
           - choose:
               # Live stream (camera only)
               - conditions:
                   - condition: template
-                    value_template: "{{ tv_display_mode == 'live' and snapshot_entity.startswith('camera.') }}"
+                    value_template: "{{ tv_display_mode == 'live' and snapshot_entity is string and snapshot_entity.startswith('camera.') }}"
                 sequence:
                   - action: samstream.play_stream
                     target:
@@ -244,7 +252,7 @@ actions:
               # Snapshot / image
               - conditions:
                   - condition: template
-                    value_template: "{{ tv_display_mode == 'snapshot' and snapshot_entity and full_snapshot_url }}"
+                    value_template: "{{ tv_display_mode == 'snapshot' and full_snapshot_url | length > 0 }}"
                 sequence:
                   - action: samstream.show_notification
                     target:
@@ -256,4 +264,17 @@ actions:
                       image_size: large
                       icon: doorbell
                       duration: "{{ tv_duration | int }}"
+                    continue_on_error: true
+              # Fallback: plain notification if mode is set but conditions not met
+              - conditions:
+                  - condition: template
+                    value_template: "{{ true }}"
+                sequence:
+                  - action: samstream.show_notification
+                    target:
+                      entity_id: "{{ samstream_tv }}"
+                    data:
+                      title: "{{ notification_title }}"
+                      message: "{{ notification_message }}"
+                      icon: doorbell
                     continue_on_error: true
