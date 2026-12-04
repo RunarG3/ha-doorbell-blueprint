@@ -2,8 +2,9 @@ blueprint:
   name: Flexible Doorbell Automation
   description: >
     When a doorbell rings: optionally run a script, take a snapshot,
-    send notifications (with image), and/or run other actions.
-    Notifications can be limited to when no one is home.
+    send notifications (with image), show on Samstream TV (live or snapshot),
+    and/or run other actions.
+    Notifications and TV can be limited to when no one is home.
   domain: automation
   input:
     doorbell_sensor:
@@ -23,8 +24,8 @@ blueprint:
           multiple: false
 
     only_when_away:
-      name: Only notify / snapshot when away
-      description: If enabled, notifications and snapshot only happen when zone.home is below 1
+      name: Only notify / snapshot / TV when away
+      description: If enabled, notifications, snapshot and TV only happen when zone.home is below 1
       default: true
       selector:
         boolean: {}
@@ -38,8 +39,8 @@ blueprint:
           domain: zone
 
     snapshot_entity:
-      name: Snapshot entity (optional)
-      description: Camera or Image entity to take a snapshot from
+      name: Snapshot / camera entity (optional)
+      description: Camera or Image entity. Used for phone snapshot and for TV (live needs a camera)
       default: []
       selector:
         entity:
@@ -86,6 +87,56 @@ blueprint:
           domain: notify
           multiple: true
 
+    samstream_tv:
+      name: Samstream TV (optional)
+      description: Select your Samstream media_player to show the doorbell on the TV
+      default: []
+      selector:
+        entity:
+          domain: media_player
+          integration: samstream
+
+    tv_display_mode:
+      name: TV display mode
+      description: How to show on the Samstream TV (live requires a camera entity)
+      default: none
+      selector:
+        select:
+          options:
+            - label: None
+              value: none
+            - label: Live camera stream (preferred)
+              value: live
+            - label: Snapshot / image
+              value: snapshot
+
+    ha_base_url:
+      name: Home Assistant base URL (for TV images)
+      description: >
+        Full base URL the TV can reach (e.g. http://homeassistant.local:8123 or http://192.168.1.10:8123).
+        Required only for snapshot/image mode on TV. Leave empty if not using TV images.
+      default: ""
+      selector:
+        text: {}
+
+    tv_duration:
+      name: TV display duration (seconds)
+      description: How long to show the stream or image on the TV
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 300
+          unit_of_measurement: seconds
+          mode: slider
+
+    tv_corner:
+      name: Show camera in corner (live mode)
+      description: If enabled, live stream appears in a corner over current content (when possible)
+      default: true
+      selector:
+        boolean: {}
+
     extra_actions:
       name: Extra actions (optional)
       description: Any additional actions to run after the script (always)
@@ -111,8 +162,15 @@ variables:
   notification_title: !input notification_title
   notification_message: !input notification_message
   notify_targets: !input notify_targets
+  samstream_tv: !input samstream_tv
+  tv_display_mode: !input tv_display_mode
+  ha_base_url: !input ha_base_url
+  tv_duration: !input tv_duration
+  tv_corner: !input tv_corner
   snapshot_url: >-
     {{ snapshot_filename | replace('/config/www', '/local') }}
+  full_snapshot_url: >-
+    {{ (ha_base_url.rstrip('/') ~ snapshot_url) if ha_base_url else '' }}
 
 actions:
   # Always run the script if one is selected
@@ -126,7 +184,7 @@ actions:
   - choose:
     default: !input extra_actions
 
-  # Conditional snapshot + notifications
+  # Conditional snapshot + notifications + TV
   - if:
       - condition: or
         conditions:
@@ -161,3 +219,41 @@ actions:
                   ttl: 0
                   priority: high
                   image: "{{ snapshot_url if snapshot_entity else none }}"
+
+      # Samstream TV
+      - if:
+          - condition: template
+            value_template: "{{ samstream_tv is not none and samstream_tv != '' and tv_display_mode != 'none' }}"
+        then:
+          - choose:
+              # Live stream (camera only)
+              - conditions:
+                  - condition: template
+                    value_template: "{{ tv_display_mode == 'live' and snapshot_entity.startswith('camera.') }}"
+                sequence:
+                  - action: samstream.play_stream
+                    target:
+                      entity_id: "{{ samstream_tv }}"
+                    data:
+                      camera: "{{ snapshot_entity }}"
+                      message: "{{ notification_message }}"
+                      duration: "{{ tv_duration | int }}"
+                      corner: "{{ tv_corner }}"
+                      return_to_previous: true
+                    continue_on_error: true
+              # Snapshot / image
+              - conditions:
+                  - condition: template
+                    value_template: "{{ tv_display_mode == 'snapshot' and snapshot_entity and full_snapshot_url }}"
+                sequence:
+                  - action: samstream.show_notification
+                    target:
+                      entity_id: "{{ samstream_tv }}"
+                    data:
+                      title: "{{ notification_title }}"
+                      message: "{{ notification_message }}"
+                      image: "{{ full_snapshot_url }}"
+                      image_size: large
+                      icon: doorbell
+                      duration: "{{ tv_duration | int }}"
+                    continue_on_error: true
