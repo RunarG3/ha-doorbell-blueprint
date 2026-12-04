@@ -1,179 +1,292 @@
 blueprint:
-  name: Flexible Doorbell Automation
+  name: Flexible Doorbell
   description: >
-    When a doorbell rings: optionally run a script, take a snapshot,
-    send notifications (with image), show on Samstream TV (live or snapshot),
-    and/or run other actions.
-    Notifications and TV can be limited to when no one is home.
-    Optional test button runs notifications + TV immediately.
+    Doorbell rings, then this happens in order:
+
+    1. An optional script runs (indoor chime, for example).
+    2. Selected phones get a notification. A snapshot can be attached.
+    3. A Samsung TV with Samstream shows either the live camera or a still image.
+    4. Optional extra actions run, always, only when someone is home, or only when everyone is away.
+
+    Phone pictures use the Companion app action (notify.mobile_app_...). The plain
+    "Send a notification message" action cannot carry a picture, and that is why an
+    earlier version of this blueprint delivered nothing.
+
+    Samstream live view uses samstream.play_stream and needs a camera entity. It can
+    turn the TV on, then returns to what was playing. A still image uses
+    samstream.show_notification. The TV has to be able to download that picture, so
+    set the Home Assistant address the TV can reach. Native notifications also need
+    the TV on, and the Samstream app opened once after the last TV restart.
   domain: automation
+  author: RunarG3
+  source_url: https://github.com/RunarG3/ha-doorbell-blueprint/blob/main/blueprints/automation/custom/doorbell_flexible.yaml
+  homeassistant:
+    min_version: "2025.1.0"
   input:
-    doorbell_sensor:
-      name: Doorbell sensor
-      description: Binary sensor that turns on when the doorbell rings
-      selector:
-        entity:
-          domain: binary_sensor
+    doorbell_section:
+      name: Doorbell
+      icon: mdi:doorbell
+      input:
+        doorbell_sensor:
+          name: Doorbell sensor
+          description: Binary sensor that turns on when someone rings.
+          selector:
+            entity:
+              domain: binary_sensor
 
-    script_to_run:
-      name: Script to run (optional)
-      description: Script that always runs when the doorbell rings (e.g. ring the indoor phone)
-      default: ""
-      selector:
-        entity:
-          domain: script
+        script_to_run:
+          name: Script to run (optional)
+          description: Runs first, every time the doorbell rings. Leave empty to skip. Not run by the test button.
+          default: ""
+          selector:
+            entity:
+              domain: script
 
-    only_when_away:
-      name: Only notify / snapshot / TV when away
-      description: If enabled, notifications, snapshot and TV only happen when the home zone is empty
-      default: false
-      selector:
-        boolean: {}
+    phone_section:
+      name: Phone notifications
+      icon: mdi:cellphone-message
+      input:
+        notify_targets:
+          name: Phones
+          description: >
+            Pick each phone's notify.mobile_app_... entity. That is what allows a picture,
+            a high-priority alert, and Do Not Disturb bypass. Other notify entities only get text.
+          default: []
+          selector:
+            entity:
+              domain: notify
+              multiple: true
 
-    home_zone:
-      name: Home zone
-      description: Zone used for presence check (default zone.home)
-      default: zone.home
-      selector:
-        entity:
-          domain: zone
+        notification_title:
+          name: Title
+          default: "Dørklokke"
+          selector:
+            text:
 
-    snapshot_entity:
-      name: Snapshot / camera entity (optional)
-      description: Camera or Image entity. Used for phone snapshot and for TV (live needs a camera)
-      default: ""
-      selector:
-        entity:
-          domain:
-            - camera
-            - image
+        notification_message:
+          name: Message
+          default: "Noen ringer på"
+          selector:
+            text:
 
-    snapshot_delay:
-      name: Snapshot delay (seconds)
-      description: Wait before taking the snapshot
-      default: 2
-      selector:
-        number:
-          min: 0
-          max: 30
-          unit_of_measurement: seconds
-          mode: slider
+        attach_image:
+          name: Attach a snapshot
+          description: Adds the snapshot to phone notifications. Phones must be notify.mobile_app_... entities.
+          default: true
+          selector:
+            boolean:
 
-    snapshot_filename:
-      name: Snapshot filename
-      description: Full path where the snapshot is saved
-      default: /config/www/doorbell_event.jpg
-      selector:
-        text: {}
+        snapshot_entity:
+          name: Snapshot camera or image
+          description: Camera or image entity. Also used as the live camera if you do not set a different one under the TV section.
+          default: ""
+          selector:
+            entity:
+              domain:
+                - camera
+                - image
 
-    notification_title:
-      name: Notification title
-      default: Dørklokke
-      selector:
-        text: {}
+        snapshot_delay:
+          name: Wait before the snapshot
+          description: Gives the camera a moment to catch the person at the door.
+          default: 1
+          selector:
+            number:
+              min: 0
+              max: 15
+              step: 1
+              unit_of_measurement: seconds
+              mode: slider
 
-    notification_message:
-      name: Notification message
-      default: Noen ringer på
-      selector:
-        text: {}
+        snapshot_filename:
+          name: Snapshot file
+          description: >
+            Must be a path Home Assistant can write. Files under /config/www are published at /local/... .
+            The default works for phones and for the TV.
+          default: /config/www/doorbell_event.jpg
+          selector:
+            text:
 
-    notify_targets:
-      name: Phones to notify
-      description: Select one or more notify entities (notify.mobile_app_...)
-      default: []
-      selector:
-        entity:
-          domain: notify
-          multiple: true
+    tv_section:
+      name: Samsung TV (Samstream)
+      icon: mdi:television-play
+      input:
+        samstream_tv:
+          name: TV
+          description: Your Samstream media player. Leave empty to skip the TV.
+          default: ""
+          selector:
+            entity:
+              domain: media_player
+              integration: samstream
 
-    samstream_tv:
-      name: Samstream TV (optional)
-      description: Select your Samstream media_player to show the doorbell on the TV
-      default: ""
-      selector:
-        entity:
-          domain: media_player
-          integration: samstream
+        tv_display_mode:
+          name: What to show
+          description: >
+            Live camera is the Samstream stream (play_stream). Still image is a Samsung notification
+            with the snapshot (show_notification). None turns the TV step off.
+          default: none
+          selector:
+            select:
+              options:
+                - label: Nothing
+                  value: none
+                - label: Live camera
+                  value: live
+                - label: Still image
+                  value: snapshot
 
-    tv_display_mode:
-      name: TV display mode
-      description: How to show on the Samstream TV (live requires a camera entity)
-      default: none
-      selector:
-        select:
-          options:
-            - label: None
-              value: none
-            - label: Live camera stream (preferred)
-              value: live
-            - label: Snapshot / image
-              value: snapshot
+        tv_camera:
+          name: Live camera (optional)
+          description: Camera entity for live view. Leave empty to use the snapshot entity when that entity is a camera.
+          default: ""
+          selector:
+            entity:
+              domain: camera
 
-    ha_base_url:
-      name: Home Assistant base URL (for TV images)
-      description: >
-        Full base URL the TV can reach (e.g. http://homeassistant.local:8123 or http://192.168.1.10:8123).
-        Required only for snapshot/image mode on TV. Leave empty if not using TV images.
-      default: ""
-      selector:
-        text: {}
+        ha_base_url:
+          name: Address the TV uses to reach Home Assistant
+          description: >
+            Required for a still image. The TV downloads the picture itself, so this must be an
+            address the TV can open, such as http://homeassistant.local:8123 or http://192.168.1.10:8123.
+            No trailing path. If the TV cannot fetch the picture, Samstream still shows the notification with an icon.
+          default: "http://homeassistant.local:8123"
+          selector:
+            text:
 
-    tv_duration:
-      name: TV display duration (seconds)
-      description: How long to show the stream or image on the TV
-      default: 30
-      selector:
-        number:
-          min: 5
-          max: 300
-          unit_of_measurement: seconds
-          mode: slider
+        tv_duration:
+          name: How long it stays on screen
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 180
+              step: 5
+              unit_of_measurement: seconds
+              mode: slider
 
-    tv_corner:
-      name: Show camera in corner (live mode)
-      description: If enabled, live stream appears in a corner over current content (when possible)
-      default: true
-      selector:
-        boolean: {}
+        tv_corner:
+          name: Live camera in a corner
+          description: On = corner box over whatever is playing. Off = full screen. Ignored for a still image.
+          default: true
+          selector:
+            boolean:
 
-    test_button:
-      name: Test button (optional)
-      description: >
-        Create an Input Button helper (Settings → Devices & services → Helpers → Create helper → Button)
-        and select it here. Pressing the button runs the notifications and TV cast immediately.
-        It ignores the "only when away" setting and does not run the script.
-        Leave empty if you do not want a test button.
-      default: ""
-      selector:
-        entity:
-          domain:
-            - input_button
-            - button
+        tv_corner_position:
+          name: Corner
+          default: top_right
+          selector:
+            select:
+              options:
+                - label: Top right
+                  value: top_right
+                - label: Top left
+                  value: top_left
+                - label: Bottom right
+                  value: bottom_right
+                - label: Bottom left
+                  value: bottom_left
 
-    extra_actions:
-      name: Extra actions (optional)
-      description: Any additional actions to run after the script (always)
-      default: []
-      selector:
-        action: {}
+        tv_corner_size:
+          name: Corner size
+          default: large
+          selector:
+            select:
+              options:
+                - label: Small
+                  value: small
+                - label: Medium
+                  value: medium
+                - label: Large
+                  value: large
+
+        tv_only_if_on:
+          name: Only if the TV is already on
+          description: >
+            On = do not wake the TV. Off = live view may turn the TV on (Samstream does that).
+            A still image can only appear when the TV is already on.
+          default: false
+          selector:
+            boolean:
+
+    extra_section:
+      name: Extra actions
+      icon: mdi:playlist-plus
+      collapsed: true
+      input:
+        extra_when:
+          name: When these actions run
+          description: Phone notifications and the TV are not affected by this. Only the actions below are.
+          default: always
+          selector:
+            select:
+              options:
+                - label: Always
+                  value: always
+                - label: Only when someone is home
+                  value: home
+                - label: Only when nobody is home
+                  value: away
+
+        home_zone:
+          name: Home zone
+          description: Used only for the choice above.
+          default: zone.home
+          selector:
+            entity:
+              domain: zone
+
+        extra_actions:
+          name: Actions
+          description: Lights, sirens, or anything else. Not run by the test button.
+          default: []
+          selector:
+            action:
+
+    test_section:
+      name: Test
+      icon: mdi:bell-check
+      input:
+        enable_test_button:
+          name: Enable the test button
+          description: >
+            Turn this on, select a button below, and save. Pressing that button sends the phone
+            notification and updates the TV. It does not run the script and it does not run extra actions.
+          default: false
+          selector:
+            boolean:
+
+        test_button_entity:
+          name: Test button
+          description: >
+            Create one under Settings → Devices & services → Helpers → Create helper → Button.
+            Leave this alone until you turn the switch above on.
+          default: "none"
+          selector:
+            entity:
+              domain:
+                - input_button
+                - button
 
 mode: single
+max_exceeded: silent
 
 triggers:
   - trigger: state
+    id: doorbell
     entity_id: !input doorbell_sensor
     to: "on"
-    id: doorbell
   - trigger: state
-    entity_id: !input test_button
     id: test
+    entity_id: !input test_button_entity
+    enabled: !input enable_test_button
+    not_from:
+      - unknown
+      - unavailable
 
 variables:
-  doorbell_sensor: !input doorbell_sensor
   script_to_run: !input script_to_run
-  only_when_away: !input only_when_away
-  home_zone: !input home_zone
+  attach_image: !input attach_image
   snapshot_entity: !input snapshot_entity
   snapshot_delay: !input snapshot_delay
   snapshot_filename: !input snapshot_filename
@@ -182,123 +295,219 @@ variables:
   notify_targets: !input notify_targets
   samstream_tv: !input samstream_tv
   tv_display_mode: !input tv_display_mode
+  tv_camera: !input tv_camera
   ha_base_url: !input ha_base_url
   tv_duration: !input tv_duration
   tv_corner: !input tv_corner
-  test_button: !input test_button
-  is_test: "{{ trigger.id == 'test' }}"
-  snapshot_url: >-
-    {{ snapshot_filename | replace('/config/www', '/local') }}
-  full_snapshot_url: >-
-    {{ (ha_base_url.rstrip('/') ~ snapshot_url) if ha_base_url else '' }}
+  tv_corner_position: !input tv_corner_position
+  tv_corner_size: !input tv_corner_size
+  tv_only_if_on: !input tv_only_if_on
+  extra_when: !input extra_when
+  is_test: "{{ trigger is defined and trigger.id | default('') == 'test' }}"
+  title_out: "{% if is_test %}Test: {{ notification_title }}{% else %}{{ notification_title }}{% endif %}"
+  live_camera: >-
+    {% if tv_camera is string and tv_camera.startswith('camera.') %}
+      {{ tv_camera }}
+    {% elif snapshot_entity is string and snapshot_entity.startswith('camera.') %}
+      {{ snapshot_entity }}
+    {% else %}
+      {{ '' }}
+    {% endif %}
+  phone_image: >-
+    {{ snapshot_filename | replace('/config/www', '/local') }}?v={{ now().strftime('%H%M%S') }}
+  tv_image: >-
+    {% set base = (ha_base_url | default('')) | trim | regex_replace('/+$', '') %}
+    {% set path = snapshot_filename | replace('/config/www', '/local') %}
+    {% if base.startswith('http://') or base.startswith('https://') %}
+      {{ base ~ path ~ '?v=' ~ now().strftime('%H%M%S') }}
+    {% else %}
+      {{ '' }}
+    {% endif %}
+  tv_selected: "{{ samstream_tv is string and samstream_tv.startswith('media_player.') and tv_display_mode != 'none' }}"
+  tv_is_on: "{{ states(samstream_tv) not in ['off', 'unavailable', 'unknown'] }}"
 
 actions:
-  # Always run the script if one is selected (skipped on test)
-  - if:
+  - alias: Run the doorbell script
+    if:
       - condition: template
-        value_template: "{{ not is_test and script_to_run is string and script_to_run | length > 0 }}"
+        value_template: "{{ not is_test and script_to_run is string and script_to_run.startswith('script.') }}"
     then:
-      - action: !input script_to_run
+      - action: "{{ script_to_run }}"
+        continue_on_error: true
 
-  # Extra actions (always)
-  - choose:
-    default: !input extra_actions
-
-  # Conditional snapshot + notifications + TV
-  # Test button always runs this block (ignores only_when_away)
-  - if:
-      - condition: or
-        conditions:
-          - condition: template
-            value_template: "{{ is_test }}"
-          - condition: template
-            value_template: "{{ not only_when_away }}"
-          - condition: numeric_state
-            entity_id: !input home_zone
-            below: 1
+  - alias: Take a snapshot
+    if:
+      - condition: template
+        value_template: >-
+          {% set ent = snapshot_entity if snapshot_entity is string else '' %}
+          {% set phones = notify_targets if notify_targets is sequence and notify_targets is not string else [] %}
+          {% set want_phone = attach_image and (phones | length > 0) %}
+          {% set want_tv = tv_display_mode == 'snapshot' or (tv_display_mode == 'live' and (live_camera | length == 0)) %}
+          {{ (ent.startswith('camera.') or ent.startswith('image.')) and (want_phone or want_tv) }}
     then:
-      # Delay + snapshot if an entity is selected
       - if:
           - condition: template
-            value_template: "{{ snapshot_entity is string and snapshot_entity | length > 0 }}"
+            value_template: "{{ snapshot_delay | int(0) > 0 }}"
         then:
           - delay:
-              seconds: "{{ snapshot_delay | int }}"
-          - action: "{{ 'image.snapshot' if snapshot_entity.startswith('image.') else 'camera.snapshot' }}"
-            target:
-              entity_id: "{{ snapshot_entity }}"
-            data:
-              filename: "{{ snapshot_filename }}"
-            continue_on_error: true
+              seconds: "{{ snapshot_delay | int(0) }}"
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ snapshot_entity is string and snapshot_entity.startswith('image.') }}"
+            sequence:
+              - alias: Save image snapshot
+                action: image.snapshot
+                continue_on_error: true
+                target:
+                  entity_id: "{{ snapshot_entity }}"
+                data:
+                  filename: "{{ snapshot_filename }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ snapshot_entity is string and snapshot_entity.startswith('camera.') }}"
+            sequence:
+              - alias: Save camera snapshot
+                action: camera.snapshot
+                continue_on_error: true
+                target:
+                  entity_id: "{{ snapshot_entity }}"
+                data:
+                  filename: "{{ snapshot_filename }}"
 
-      # Send notifications to selected phones (modern notify.send_message)
-      - repeat:
-          for_each: "{{ notify_targets }}"
-          sequence:
-            - if:
+  - alias: Notify phones
+    repeat:
+      for_each: !input notify_targets
+      sequence:
+        - choose:
+            - conditions:
                 - condition: template
-                  value_template: "{{ repeat.item is string and repeat.item | length > 0 }}"
-              then:
-                - action: notify.send_message
-                  target:
-                    entity_id: "{{ repeat.item }}"
+                  value_template: >-
+                    {{ repeat.item is string
+                       and repeat.item.startswith('notify.mobile_app_')
+                       and attach_image
+                       and snapshot_entity is string
+                       and (snapshot_entity.startswith('camera.') or snapshot_entity.startswith('image.')) }}
+              sequence:
+                - alias: Phone notification with picture
+                  continue_on_error: true
+                  action: "{{ repeat.item }}"
                   data:
-                    title: "{{ notification_title }}"
+                    title: "{{ title_out }}"
+                    message: "{{ notification_message }}"
+                    data:
+                      image: "{{ phone_image }}"
+                      ttl: 0
+                      priority: high
+                      importance: high
+                      channel: doorbell
+                      tag: doorbell
+                      push:
+                        interruption-level: time-sensitive
+            - conditions:
+                - condition: template
+                  value_template: "{{ repeat.item is string and repeat.item.startswith('notify.mobile_app_') }}"
+              sequence:
+                - alias: Phone notification
+                  continue_on_error: true
+                  action: "{{ repeat.item }}"
+                  data:
+                    title: "{{ title_out }}"
                     message: "{{ notification_message }}"
                     data:
                       ttl: 0
                       priority: high
-                      image: "{{ snapshot_url if (snapshot_entity is string and snapshot_entity | length > 0) else none }}"
-                  continue_on_error: true
+                      importance: high
+                      channel: doorbell
+                      tag: doorbell
+                      push:
+                        interruption-level: time-sensitive
+          default:
+            - alias: Text notification
+              continue_on_error: true
+              action: notify.send_message
+              target:
+                entity_id: "{{ repeat.item }}"
+              data:
+                title: "{{ title_out }}"
+                message: "{{ notification_message }}"
 
-      # Samstream TV
-      - if:
+  - alias: Show on the Samsung TV
+    if:
+      - condition: template
+        value_template: "{{ tv_selected }}"
+      - condition: template
+        value_template: "{{ (not tv_only_if_on) or tv_is_on }}"
+    then:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ tv_display_mode == 'live' and live_camera | length > 0 }}"
+            sequence:
+              - alias: Live camera on the TV
+                continue_on_error: true
+                action: samstream.play_stream
+                target:
+                  entity_id: "{{ samstream_tv }}"
+                data:
+                  camera: "{{ live_camera }}"
+                  label: "{{ title_out }}"
+                  message: "{{ notification_message }}"
+                  duration: "{{ tv_duration | int(30) }}"
+                  return_to_previous: true
+                  corner: "{{ tv_corner }}"
+                  corner_position: "{{ tv_corner_position }}"
+                  corner_size: "{{ tv_corner_size }}"
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ tv_display_mode in ['snapshot', 'live'] and tv_image | length > 0 }}
+            sequence:
+              - alias: Still image on the TV
+                continue_on_error: true
+                action: samstream.show_notification
+                target:
+                  entity_id: "{{ samstream_tv }}"
+                data:
+                  title: "{{ title_out }}"
+                  message: "{{ notification_message }}"
+                  icon: doorbell
+                  image: "{{ tv_image }}"
+                  image_size: large
+                  chime: true
+                  duration: "{{ tv_duration | int(30) }}"
+        default:
+          - alias: TV notification without a picture
+            continue_on_error: true
+            action: samstream.show_notification
+            target:
+              entity_id: "{{ samstream_tv }}"
+            data:
+              title: "{{ title_out }}"
+              message: "{{ notification_message }}"
+              icon: doorbell
+              chime: true
+
+  - alias: Run extra actions
+    if:
+      - condition: template
+        value_template: "{{ not is_test }}"
+      - condition: or
+        conditions:
           - condition: template
-            value_template: >-
-              {{ samstream_tv is string and samstream_tv | length > 0 and tv_display_mode != 'none' }}
-        then:
-          - choose:
-              # Live stream (camera only)
-              - conditions:
-                  - condition: template
-                    value_template: "{{ tv_display_mode == 'live' and snapshot_entity is string and snapshot_entity.startswith('camera.') }}"
-                sequence:
-                  - action: samstream.play_stream
-                    target:
-                      entity_id: "{{ samstream_tv }}"
-                    data:
-                      camera: "{{ snapshot_entity }}"
-                      message: "{{ notification_message }}"
-                      duration: "{{ tv_duration | int }}"
-                      corner: "{{ tv_corner }}"
-                      return_to_previous: true
-                    continue_on_error: true
-              # Snapshot / image
-              - conditions:
-                  - condition: template
-                    value_template: "{{ tv_display_mode == 'snapshot' and full_snapshot_url | length > 0 }}"
-                sequence:
-                  - action: samstream.show_notification
-                    target:
-                      entity_id: "{{ samstream_tv }}"
-                    data:
-                      title: "{{ notification_title }}"
-                      message: "{{ notification_message }}"
-                      image: "{{ full_snapshot_url }}"
-                      image_size: large
-                      icon: doorbell
-                      duration: "{{ tv_duration | int }}"
-                    continue_on_error: true
-              # Fallback: plain notification if mode is set but conditions not met
-              - conditions:
-                  - condition: template
-                    value_template: "{{ true }}"
-                sequence:
-                  - action: samstream.show_notification
-                    target:
-                      entity_id: "{{ samstream_tv }}"
-                    data:
-                      title: "{{ notification_title }}"
-                      message: "{{ notification_message }}"
-                      icon: doorbell
-                    continue_on_error: true
+            value_template: "{{ extra_when == 'always' }}"
+          - condition: and
+            conditions:
+              - condition: template
+                value_template: "{{ extra_when == 'home' }}"
+              - condition: numeric_state
+                entity_id: !input home_zone
+                above: 0
+          - condition: and
+            conditions:
+              - condition: template
+                value_template: "{{ extra_when == 'away' }}"
+              - condition: numeric_state
+                entity_id: !input home_zone
+                below: 1
+    then: !input extra_actions
