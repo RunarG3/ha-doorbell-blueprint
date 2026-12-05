@@ -15,11 +15,11 @@ blueprint:
     Live view uses samstream.play_stream (a camera entity). It can turn the TV on,
     then goes back to what was playing.
 
-    A still image uses samstream.show_notification: Samsung's own popup, drawn over
-    whatever is playing. Nothing pauses and nothing closes. The picture must be an
-    http:// or https:// address the TV can download. The TV has to be on, and the
-    Samstream app must have been opened once since the last restart. Pick the TV's
-    notify entity if you also want a fallback when that popup cannot be shown.
+    A still image first sends Samsung's own corner popup (title, message, doorbell
+    icon). The snapshot is sent after that, so a picture the TV cannot fetch cannot
+    swallow the popup. A full-screen message is also sent, because the corner popup
+    only appears when the TV is on and the Samstream app has been opened once since
+    the last restart. Turn that off if you start getting both.
 
     Use the Test section to try the notification and the TV without ringing
     the doorbell, running the script, or running the extra actions.
@@ -129,12 +129,12 @@ blueprint:
               integration: samstream
 
         samstream_notify:
-          name: TV notify entity (still image fallback)
+          name: TV notify entity (optional)
           description: >
-            Optional. The notify entity Samstream created for this TV. Used only for a still image,
-            and only when the TV is off, so you still get something on screen. It sends the native
-            notification when it can, and a short full-screen message when it cannot.
-            It does not include the snapshot.
+            The notify entity Samstream created for this TV. When set, the full-screen fallback
+            below uses it. That sends the corner popup when it can, and a short full-screen
+            message when the popup cannot be delivered. Leave empty to use the full-screen
+            message directly.
           default: ""
           selector:
             entity:
@@ -145,7 +145,7 @@ blueprint:
           name: What to show
           description: >
             Live camera opens the camera with samstream.play_stream.
-            Still image sends Samsung's own popup over the current program, with the snapshot.
+            Still image sends Samsung's corner popup, then the snapshot.
             Nothing turns this step off.
           default: live
           selector:
@@ -169,16 +169,17 @@ blueprint:
         ha_base_url:
           name: Address the TV uses to reach Home Assistant
           description: >
-            Required for a still image. Example: http://192.168.1.10:8123 or http://homeassistant.local:8123.
-            No trailing path. The TV downloads the JPEG or PNG from this address (8 MB max).
-            If it cannot, the popup still appears, with the doorbell icon instead of the picture.
+            Needed for the snapshot on the TV. Example: http://192.168.1.10:8123
+            or http://homeassistant.local:8123. No trailing path. Use the TV's own network
+            address for Home Assistant, not a cloud or reverse-proxy address.
+            The corner popup is sent even if this is wrong.
           default: "http://homeassistant.local:8123"
           selector:
             text:
 
         tv_duration:
           name: How long it stays on screen
-          description: Used for the live camera and for the still-image popup.
+          description: Used for the live camera, the popup, and the full-screen message.
           default: 30
           selector:
             number:
@@ -187,6 +188,17 @@ blueprint:
               step: 5
               unit_of_measurement: seconds
               mode: slider
+
+        tv_fullscreen_fallback:
+          name: Also show a full-screen message
+          description: >
+            On by default, because the corner popup is easy to miss: the TV must be on, and
+            the Samstream app must have been opened once since the TV last restarted.
+            This puts the title and message on the screen, then returns to what was playing.
+            Turn it off once the corner popup is enough.
+          default: true
+          selector:
+            boolean:
 
         tv_corner:
           name: Live camera in a corner
@@ -226,13 +238,14 @@ blueprint:
         tv_image_size:
           name: Still image size
           description: >
-            Thumbnail keeps Samsung's own small popup and chime, and will not pull the TV off the Home screen.
-            Small, medium and large draw the snapshot in a box over the program, with the title and message under it.
-          default: large
+            Thumbnail is the picture inside Samsung's own popup.
+            Small, medium and large draw the snapshot in a box over the program.
+            The corner popup is sent either way.
+          default: thumbnail
           selector:
             select:
               options:
-                - label: Thumbnail (native popup)
+                - label: Thumbnail (inside the popup)
                   value: thumbnail
                 - label: Small
                   value: small
@@ -277,7 +290,7 @@ blueprint:
           name: Only if the TV is already on
           description: >
             On = do nothing when the TV is off. Off = live view may turn the TV on.
-            A still image never turns the TV on by itself. It is drawn over whatever is already playing.
+            A still image is drawn over whatever is already playing and does not wake the TV.
           default: false
           selector:
             boolean:
@@ -372,6 +385,8 @@ variables:
   tv_camera: !input tv_camera
   ha_base_url: !input ha_base_url
   tv_only_if_on: !input tv_only_if_on
+  tv_fullscreen_fallback: !input tv_fullscreen_fallback
+  tv_image_size: !input tv_image_size
   extra_when: !input extra_when
   is_test: "{{ trigger is defined and trigger.id | default('') == 'test' }}"
   title_out: "{{ ('Test: ' ~ notification_title) if is_test else notification_title }}"
@@ -385,12 +400,12 @@ variables:
   phone_image: >-
     {{ snapshot_filename | replace('/config/www', '/local') }}?v={{ now().strftime('%H%M%S') }}
   tv_image: >-
-    {% set base = (ha_base_url | default('')) | trim %}
-    {% if base.endswith('/') %}{% set base = base[:-1] %}{% endif %}
-    {% set path = snapshot_filename | replace('/config/www', '/local') %}
-    {% if base.startswith('http://') or base.startswith('https://') %}
-      {{ base ~ path ~ '?v=' ~ now().strftime('%H%M%S') }}
-    {% endif %}
+    {%- set base = (ha_base_url | default('')) | trim -%}
+    {%- if base.endswith('/') -%}{%- set base = base[:-1] -%}{%- endif -%}
+    {%- set path = snapshot_filename | replace('/config/www', '/local') -%}
+    {%- if base.startswith('http://') or base.startswith('https://') -%}
+      {{- base ~ path -}}
+    {%- endif -%}
   tv_selected: "{{ samstream_tv is string and samstream_tv.startswith('media_player.') and tv_display_mode != 'none' }}"
   tv_is_on: "{{ samstream_tv is string and samstream_tv.startswith('media_player.') and states(samstream_tv) not in ['off', 'unavailable', 'unknown'] }}"
   has_snapshot_entity: "{{ snapshot_entity is string and (snapshot_entity.startswith('camera.') or snapshot_entity.startswith('image.')) }}"
@@ -531,9 +546,9 @@ actions:
                   corner_size: !input tv_corner_size
           - conditions:
               - condition: template
-                value_template: "{{ (tv_image | trim | length) > 0 }}"
+                value_template: "{{ tv_display_mode == 'snapshot' or (live_camera | trim | length) == 0 }}"
             sequence:
-              - alias: Still image over the current program
+              - alias: Samsung corner popup
                 action: samstream.show_notification
                 continue_on_error: true
                 target:
@@ -542,48 +557,75 @@ actions:
                   title: "{{ title_out }}"
                   message: "{{ message_out }}"
                   icon: doorbell
-                  image: "{{ tv_image | trim }}"
-                  image_size: !input tv_image_size
-                  image_position: !input tv_image_position
-                  image_fit: !input tv_image_fit
                   chime: true
                   duration: !input tv_duration
-              - alias: Fallback when the TV is off
+              - alias: Snapshot on the TV
                 if:
                   - condition: template
-                    value_template: "{{ (not tv_is_on) and has_tv_notify }}"
+                    value_template: "{{ (tv_image | trim | length) > 0 }}"
                 then:
-                  - action: notify.send_message
-                    continue_on_error: true
-                    target:
-                      entity_id: "{{ samstream_notify }}"
-                    data:
-                      title: "{{ title_out }}"
-                      message: "{{ message_out }}"
-        default:
-          - alias: Notification without a picture
-            choose:
-              - conditions:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ tv_image_size == 'thumbnail' }}"
+                        sequence:
+                          - alias: Snapshot inside the popup
+                            action: samstream.show_notification
+                            continue_on_error: true
+                            target:
+                              entity_id: "{{ samstream_tv }}"
+                            data:
+                              title: "{{ title_out }}"
+                              message: "{{ message_out }}"
+                              icon: doorbell
+                              image: "{{ tv_image | trim }}"
+                              image_size: thumbnail
+                              chime: true
+                              duration: !input tv_duration
+                    default:
+                      - alias: Snapshot in a box
+                        action: samstream.show_notification
+                        continue_on_error: true
+                        target:
+                          entity_id: "{{ samstream_tv }}"
+                        data:
+                          title: "{{ title_out }}"
+                          message: "{{ message_out }}"
+                          icon: doorbell
+                          image: "{{ tv_image | trim }}"
+                          image_size: !input tv_image_size
+                          image_position: !input tv_image_position
+                          image_fit: !input tv_image_fit
+                          chime: true
+                          duration: !input tv_duration
+              - alias: Full-screen message when the popup cannot show
+                if:
                   - condition: template
-                    value_template: "{{ has_tv_notify }}"
-                sequence:
-                  - action: notify.send_message
-                    continue_on_error: true
-                    target:
-                      entity_id: "{{ samstream_notify }}"
-                    data:
-                      title: "{{ title_out }}"
-                      message: "{{ message_out }}"
-            default:
-              - action: samstream.show_notification
-                continue_on_error: true
-                target:
-                  entity_id: "{{ samstream_tv }}"
-                data:
-                  title: "{{ title_out }}"
-                  message: "{{ message_out }}"
-                  icon: doorbell
-                  chime: true
+                    value_template: "{{ tv_fullscreen_fallback }}"
+                then:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ has_tv_notify }}"
+                        sequence:
+                          - action: notify.send_message
+                            continue_on_error: true
+                            target:
+                              entity_id: "{{ samstream_notify }}"
+                            data:
+                              title: "{{ title_out }}"
+                              message: "{{ message_out }}"
+                    default:
+                      - action: samstream.show_message
+                        continue_on_error: true
+                        target:
+                          entity_id: "{{ samstream_tv }}"
+                        data:
+                          title: "{{ title_out }}"
+                          message: "{{ message_out }}"
+                          severity: warning
+                          duration: !input tv_duration
+                          return_to_previous: true
 
   - alias: Extra actions
     if:
